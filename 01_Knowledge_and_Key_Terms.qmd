@@ -278,8 +278,7 @@ cb <- DataFrameCallback$new(function(x, pos) {
     summarise(total = sum(value, na.rm=TRUE), n = sum(!is.na(value)),
               .groups = "drop")
 })
-partial <- read_csv_chunked("data.csv", callback = cb, chunk_size = 10000,
-                            show_col_types = FALSE)
+partial <- read_csv_chunked("data.csv", callback = cb, chunk_size = 10000)
 partial |> group_by(group) |>
   summarise(total = sum(total), n = sum(n), .groups = "drop") |>
   mutate(mean = total/n)
