@@ -1,0 +1,314 @@
+---
+title: "Assessment 2 — Knowledge and Key Terms"
+subtitle: "Chapters 6–11 | Lab 6–10 | Exam-focused bilingual notes"
+format:
+  html:
+    toc: true
+    number-sections: true
+execute:
+  eval: false
+---
+
+# How to use these notes
+
+Target: independently translate an English task into a sequence of R operations. Learn the logic first; look up exact argument names using R help. Chapters 7–9 are the core. The 2025/26 Assessment 2 was 90 minutes, 50 marks: reproducibility 5, database/ethics 15, Shiny/visualisation 15, purrr/big data 15. **The 2026/27 annotation explicitly removes the requirement to write SQL; read and interpret SQL and write dbplyr instead.** This is a revision priority, not a promise about the next paper.
+
+## Problem → Logic → Code
+
+1. Input: what is one row? Which table/list/file? What is its key?
+2. Desired output: one row per what? Which columns? Is it a scalar, tibble, list, plot or UI output?
+3. Operations: filter rows → match keys → group → compute → sort → select.
+4. Evaluate result: inspect row count, names, missing values, ties, and whether data stayed in the database.
+5. Explain the result, with uncertainty and limitations.
+
+# Chapter 6 — Data Visualisation
+
+**Key terms:** aesthetic mapping (映射), geometry (几何图层), scale (刻度), coordinate system (坐标), facet (分面), overplotting (重叠), misleading visualisation (误导性图表).
+
+| Question wording | Logic | R |
+|---|---|---|
+| Relationship between two numerical variables | x/y, each row a point | `geom_point()` |
+| Trend across time | ordered dates; group by series | `geom_line()` |
+| Number of records per category | automatic count | `geom_bar()` |
+| Already summarised counts/means | height is a value | `geom_col()` |
+| Numerical distribution | bins | `geom_histogram(bins=20)` |
+| Distribution by category | compare median, IQR, outliers | `geom_boxplot()` |
+| Compare subgroups | separate panels | `facet_wrap(~group)` |
+
+```{r}
+library(tidyverse)
+ggplot(mtcars, aes(x = wt, y = mpg, colour = factor(cyl))) +
+  geom_point(alpha = 0.7) +
+  labs(x = "Weight", y = "Miles per gallon", colour = "Cylinders") +
+  theme_minimal()
+mtcars |> count(cyl) |> ggplot(aes(factor(cyl), n)) + geom_col()
+```
+
+Map a variable inside `aes()`; fixed settings outside. For data with missing measurements, use `na.rm=TRUE` when appropriate and report exclusions. Compare like with like (sample sizes, units and time periods); bars usually begin at zero. `coord_cartesian(xlim=...)` zooms without deleting observations from statistical calculations; scale limits can remove points. Log scales cannot represent zero/negative numbers. With Shiny, selecting a column by string requires `.data[[input$x]]`, not `aes(x = input$x)`.
+
+Lab 6 emphasis: line plots for weather, yearly means based on 12 valid months, geom_bar vs geom_col, logarithmic axis, facets and accessible colour palettes.
+
+# Chapter 7 — SQL and databases (highest priority)
+
+## Schema / relational databases
+
+- Table = relation, row = record, column = attribute. **Schema** describes tables, types and constraints.
+- Primary key (PK): uniquely identifies a record, non-missing. Composite key: combination of columns.
+- Foreign key (FK): references a parent key. One customer → many orders; orders link customers and products (many-to-many via a junction/purchase table).
+- Advantages over CSV: integrity constraints, less duplication, querying near data/less transfer, indexes, access controls; concurrent access is engine-dependent.
+- SQLite is a local file-backed relational engine. DBI provides a common interface, RSQLite provides SQLite driver, dbplyr translates dplyr operations to SQL.
+
+## Read SQL, do not memorise writing SQL
+
+| SQL term | Meaning | dplyr |
+|---|---|---|
+| FROM | source table | `tbl(con, "table")` |
+| JOIN ... ON | matching rows by condition | `inner_join(..., by=...)` |
+| LEFT JOIN | keep all left rows; unmatched right values NULL | `left_join()` |
+| WHERE | filter records before grouping | `filter()` before grouping |
+| GROUP BY | one group per distinct key | `group_by()` |
+| COUNT(*) | number of rows, even unmatched placeholder | `n()` |
+| COUNT(col) | non-NULL values | `sum(!is.na(col))` |
+| AVG/SUM/MIN/MAX | aggregate | `mean/sum/min/max` |
+| HAVING | filter aggregated groups | `filter()` after summarise |
+| SELECT / AS | output columns / alias | `select()` / name result |
+| ORDER BY ... DESC | sort high to low | `arrange(desc(...))` |
+| LIMIT | restrict number of rows | `head(n)` |
+| IS NULL | missing SQL value | `is.na()` |
+
+Logical order: FROM/JOIN → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT.
+
+```sql
+SELECT category, AVG(price) AS avg_price
+FROM items
+WHERE in_stock = 1
+GROUP BY category
+HAVING COUNT(*) >= 3
+ORDER BY avg_price DESC;
+```
+
+Interpretation: use in-stock items, calculate each category's mean price, return only categories with at least three qualifying items, sort highest mean first. Output has 2 columns, one row per qualifying category. WHERE filters individual rows; HAVING filters groups. NULL is not equal to anything using ordinary equality, including another NULL.
+
+## DBI / dbplyr workflow
+
+```{r}
+library(tidyverse)
+library(DBI)
+library(dbplyr)
+con <- dbConnect(RSQLite::SQLite(), "data/lego.sqlite")
+dbListTables(con)
+sets <- tbl(con, "sets")
+themes <- tbl(con, "themes")
+
+q <- sets |>
+  filter(year >= 2010, num_parts > 0) |>
+  inner_join(themes, by = c("theme_id" = "id")) |>
+  group_by(theme_id, name.y) |>
+  summarise(n_sets = n(), avg_parts = mean(num_parts, na.rm = TRUE),
+            .groups = "drop") |>
+  arrange(desc(avg_parts)) |>
+  head(5)
+show_query(q)
+result <- collect(q)
+dbDisconnect(con)
+```
+
+`tbl()` creates a **lazy table** (远程表的引用), not a full in-memory tibble. `show_query()` prints SQL without collecting; `collect()` executes the query and transfers results. Put collect LAST whenever possible (the past paper deducted marks for early collect). If an operation is not supported by SQL (e.g. SQLite quantile), filter/select relevant rows/columns first, collect, then compute locally. `dbGetQuery()` executes SQL directly; useful for reading supplied queries, not a current requirement to author them.
+
+## Joins and duplicate names
+
+`by = c("theme_id" = "id")` means left column theme_id matches right column id. Identical names not used as join keys get suffixes .x/.y. Prefer rename before joining or use `suffix`. Group by ID as well as display name to avoid merging distinct entities with identical labels. To preserve themes with zero sets:
+
+```{r}
+theme_set_counts <- themes |>
+  rename(theme_name = name) |>
+  left_join(sets |> select(set_num, theme_id), by = c("id" = "theme_id")) |>
+  group_by(id, theme_name) |>
+  summarise(n_sets = sum(if_else(is.na(set_num), 0L, 1L)), .groups = "drop") |>
+  arrange(n_sets) |>
+  collect()
+```
+
+A left join creates one unmatched placeholder row, so `n()` would incorrectly count 1. Count nonmissing IDs instead. Inspect relationship multiplicity: duplicated keys can multiply rows.
+
+Lab 7 and MC3 focus: LEGO schema, counts per year/theme, two join keys, zero-count themes, aggregating before collecting, DB vs local work.
+
+# Chapter 8 — Shiny (highest priority)
+
+**UI** = what the user sees; **server** = calculations and reactive logic. The ID is a contract between UI and server. A Shiny script consists of `library(shiny)`, UI object, server function, and `shinyApp(ui, server)`.
+
+| UI widget | Value in server |
+|---|---|
+| `textInput("name", "Name")` | `input$name` character |
+| `numericInput("n", "Number", 10)` | `input$n` number |
+| `selectInput("group", "Group", choices=...)` | `input$group` chosen string |
+| `sliderInput("lim", "Limit", 0, 100, 50)` | `input$lim` numeric |
+| `checkboxInput("flag", "Show", FALSE)` | `input$flag` logical |
+| `actionButton("go", "Run")` | event counter; use observeEvent |
+
+| Output placeholder in UI | Matching server render |
+|---|---|
+| `textOutput("msg")` | `output$msg <- renderText({...})` |
+| `plotOutput("p")` | `output$p <- renderPlot({...})` |
+| `tableOutput("t")` | `output$t <- renderTable({...})` |
+| `uiOutput("dynamic")` | `output$dynamic <- renderUI({...})` |
+
+## Reactive programming
+
+- Source: input or reactiveVal; changes invalidate dependent values.
+- Conductor: `reactive({...})` caches an intermediate result until its dependencies change. Call it as `filtered()`, not `filtered`.
+- Endpoint: renderText/renderPlot/renderTable, etc. It updates when a dependency changes.
+- `req(input$group)` stops an output until a nonempty selection exists. Use empty string as placeholder; if placeholder is literal text, check explicitly. `req()` also treats FALSE as falsy.
+- `reactiveVal()`: read with no argument, write with a value. `observeEvent(input$go, {...})` runs side effects on event; not needed for simple automatically reactive inputs.
+
+## Pattern: filters + text + plot
+
+```{r}
+library(shiny)
+library(tidyverse)
+ui <- fluidPage(
+  titlePanel("Cars"),
+  selectInput("cyl", "Cylinders", c("Choose..." = "", "4" = "4", "6" = "6", "8" = "8")),
+  textOutput("summary"),
+  plotOutput("plot")
+)
+server <- function(input, output) {
+  filtered <- reactive({
+    req(input$cyl)
+    mtcars |> filter(cyl == as.numeric(input$cyl))
+  })
+  output$summary <- renderText({
+    paste("Number of cars:", nrow(filtered()))
+  })
+  output$plot <- renderPlot({
+    ggplot(filtered(), aes(wt, mpg)) + geom_point() +
+      coord_cartesian(xlim = range(mtcars$wt), ylim = range(mtcars$mpg))
+  })
+}
+shinyApp(ui, server)
+```
+
+Reasoning: choose input → filter → share data with text and plot. The graph is input$cyl → filtered() → both outputs. If a title input is used only in labs(title=...), changing title rerenders plot but does not re-filter. Data loaded once outside server can be reused; do not reread constant CSV in each render unless necessary. For dynamic variable names use `.data[[input$x]]` in aes/filter.
+
+Lab 8 emphasis: app.R, matching IDs, req, reactive graph, data visualiser, fixed axes and shared sample. Practice includes observeEvent/ reactiveVal but not needed for every question.
+
+# Chapter 9 — purrr, functions and software engineering (highest priority)
+
+## Mapping: same action repeatedly
+
+| Task pattern | Function | Output |
+|---|---|---|
+| apply function to each list element | `map(x, f)` | list |
+| one number/text/boolean per element | `map_dbl/map_int/map_chr/map_lgl` | typed vector |
+| iterate two corresponding vectors | `map2(x, y, f)` | list |
+| iterate multiple paired inputs | `pmap(list(x,y,z), f)` | list |
+| perform side effect (print/save) | `walk/walk2/pwalk` | input invisibly |
+| combine items sequentially | `reduce(x, f, .init=...)` | single accumulated result |
+| combine list of tibbles rowwise | `list_rbind()` | data frame |
+
+```{r}
+library(tidyverse)
+xs <- list(c(2,4), c(10,20,30))
+map(xs, mean)          # list(3,20)
+map_dbl(xs, mean)      # numeric vector c(3,20)
+map(xs, function(x) mean(x))  # equivalent
+map(xs, ~ mean(.x))    # formula shorthand
+map2(c(1,2), c(10,20), ~ .x + .y)
+pmap(list(a=c(1,2), b=c(10,20), c=c(100,200)),
+     function(a,b,c) a+b+c)
+```
+
+`.x` is current element; with map2, `.y` is current second element. `\(x) mean(x)` is R's anonymous function shorthand. A function object is passed without calling it: `map(xs, mean)` not `map(xs, mean())`. Use vectorised functions such as `numbers * 2` when available.
+
+## Many files: one pass (central exam pattern)
+
+```{r}
+files <- list.files("data", pattern = "\\.csv$", full.names = TRUE)
+read_summary <- function(f) {
+  d <- read_csv(f, show_col_types = FALSE)
+  d |> summarise(file = basename(f), n = sum(!is.na(value)),
+                 total = sum(value, na.rm = TRUE))
+}
+parts <- map(files, read_summary)  # reads each file ONCE
+summary_table <- list_rbind(parts)
+combined <- reduce(parts, function(cur, new) {
+  tibble(n = cur$n + new$n, total = cur$total + new$total)
+}, .init = tibble(n = 0L, total = 0))
+combined |> mutate(mean = total / n)
+```
+
+Each file is opened once, statistics stored as small tibbles. `reduce()` receives an accumulator and next element, not file paths. For minimum and maximum use Inf and -Inf identities (or omit .init for nonempty list of structurally compatible summaries); **never initialise minimum to zero** unless zero is truly a lower bound you want included. The supplied past-paper solution uses zero for min; that is incorrect for all-positive prices. Average of means is wrong if groups/files have different sample sizes: store sum and count.
+
+## Split, map, bind; failure and testing
+
+```{r}
+by_cyl <- split(mtcars, mtcars$cyl)
+map(by_cyl, function(d) summarise(d, avg = mean(mpg))) |>
+  list_rbind(names_to = "cyl")
+safe_read <- possibly(read_csv, otherwise = NULL)
+# Record failures before binding:
+raw <- map(set_names(files), safe_read)
+failed <- names(raw)[map_lgl(raw, is.null)]
+valid <- list_rbind(raw, names_to = "file")
+```
+
+**Pure function**: same inputs → same outputs and no external side effects. **Refactoring**: rearranging implementation without changing intended behaviour; compare outputs (sort rows first if order differs). **Fail fast**: validate input and stop with informative error. **Unit test**: assert known expected values, edge cases and errors. **Robustness**: report failures, do not silently bias results.
+
+```{r}
+safe_mean <- function(x) {
+  if (!is.numeric(x) || !any(!is.na(x))) stop("Need numeric observations")
+  mean(x, na.rm = TRUE)
+}
+stopifnot(safe_mean(c(2,4,NA)) == 3)
+stopifnot(inherits(try(safe_mean(c(NA_real_)), silent=TRUE), "try-error"))
+```
+
+Lab 9 emphasis: typed maps, pmap plots, walk, split/map/list_rbind, read files, possibly, validation and reduce (practice). See also pure functions, tests and Simpson's paradox.
+
+# Chapter 10 — Big data
+
+**Key terms:** memory/RAM, streaming, chunk, callback, map-reduce, sufficient statistics, database pushdown. A large total dataset is not necessarily a problem if each individual file fits in memory and you store only summaries. If individual files exceed RAM, use chunks or database engines (SQLite/DuckDB where appropriate).
+
+```{r}
+file.size("data.csv") / 1024^2
+d <- read_csv("data.csv", col_select = c(group, value), n_max = 1000)
+object.size(d)
+cb <- DataFrameCallback$new(function(x, pos) {
+  x |> group_by(group) |>
+    summarise(total = sum(value, na.rm=TRUE), n = sum(!is.na(value)),
+              .groups = "drop")
+})
+partial <- read_csv_chunked("data.csv", callback = cb, chunk_size = 10000,
+                            show_col_types = FALSE)
+partial |> group_by(group) |>
+  summarise(total = sum(total), n = sum(n), .groups = "drop") |>
+  mutate(mean = total/n)
+```
+
+`pos` is the chunk's starting row position; a callback applies per chunk. Here partial summaries must fit in memory. Chunk size trades memory against overhead; very small chunks may be slow. Min/max/sum/count can be combined directly; mean uses sum/count, exact median and quantiles cannot generally be reconstructed from per-chunk quantiles. Standard deviation requires n, sum and sum of squares (or stable variance merging), not averaging SDs. Sampling first rows can be biased if ordered.
+
+# Chapter 11 — Data Ethics and Biases
+
+**Key terms:** personally identifying information (PII), privacy, data minimisation, anonymisation vs pseudonymisation, consent/purpose limitation, sampling bias, measurement bias, confounding, protected characteristics, fairness.
+
+- Names/IDs linked to people and fine-grained records can identify individuals; use only needed columns and restrict access. Removing names does not guarantee anonymity.
+- Under UK equality law, age and certain other attributes are protected characteristics; explain possible age-related disparities without claiming causation.
+- Selection bias: incomplete coverage or a nonrepresentative sample, e.g. only app users.
+- Measurement bias: systematic differences in how outcomes are recorded.
+- Missingness: exclusions can change group composition and conclusions.
+- Confounding / Simpson's paradox: association reverses after stratifying on another variable; examine subgroups and sample sizes.
+- Good exam answer: name the specific risk in the given data, explain its consequence, propose a concrete mitigation.
+
+# Reproducibility — five marks to protect
+
+Use relative paths, explicit library calls, no setwd/install.packages inside exam documents, informative commits where required, meaningful names and readable piping; short interpretation; dynamic inline R values rather than manually typed computations. Render from top to bottom and run app.R separately.
+
+# Mastery checklist
+
+- [ ] Explain SQL query, keys and WHERE vs HAVING; independently construct dbplyr pipeline with collect last.
+- [ ] Keep zero-match rows with left_join and correct count.
+- [ ] Build Shiny UI/server; matching IDs, req and shared reactive expression; explain dependency graph.
+- [ ] Choose geom and explain axes/scales.
+- [ ] Translate file task into map, one summary per file, then reduce with correct accumulator.
+- [ ] Explain when chunks are necessary and how to combine weighted means.
+- [ ] Identify and mitigate a specific ethical/bias problem.
