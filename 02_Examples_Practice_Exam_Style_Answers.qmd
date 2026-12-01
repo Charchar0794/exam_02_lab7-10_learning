@@ -1,0 +1,318 @@
+---
+title: "Assessment 2 — Worked Examples, Practice, Exam-Style Questions and Answers"
+format:
+  html:
+    toc: true
+execute:
+  eval: false
+---
+
+# Training method
+
+For each topic: read the worked example, close it, solve Practice A (near transfer), then solve Exam B independently (new context). Only then check the answer section. Mark each problem 0 (can't begin), 1 (needs a hint), 2 (works independently). Reattempt any 0/1 tomorrow. All small datasets below are original practice fixtures, not assessment data. Code chunks are not evaluated automatically so the document can be read without installing all packages.
+
+# Chapter 6 — ggplot2
+
+## Data and worked example
+
+```{r}
+library(tidyverse)
+weather <- tibble(station = rep(c("A","B"), each=4),
+                  year = rep(2021:2024, 2),
+                  temp = c(10,11,NA,13,12,11,14,15),
+                  rain = c(55,70,96,60,90,120,115,110))
+# Plot temperature changes over time for each station:
+ggplot(weather, aes(year, temp, colour = station, group = station)) +
+  geom_line() + geom_point() + labs(y="Temperature (C)")
+```
+
+Logic: time → x; temperature → y; separate lines per station → colour/group. Missing value may create a gap; do not assume the value is zero. Lab 6 task: consider how incomplete annual means can mislead.
+
+## Practice A
+
+1. Produce a bar chart of number of records per station using geom_bar; reproduce with count/geom_col.
+2. Create a box plot of rainfall by station. Label axes.
+3. Explain why using a log scale for a zero rainfall observation is problematic.
+
+## Exam B (5 marks)
+
+Calculate mean rainfall by station, plot means with readable labels, and explain one way a plot comparing stations could mislead. (2 aggregation, 2 plot, 1 interpretation.)
+
+# Chapter 7 — SQL and dbplyr
+
+## Setup
+
+```{r}
+library(tidyverse)
+library(DBI)
+library(dbplyr)
+con <- dbConnect(RSQLite::SQLite(), ":memory:")
+dbWriteTable(con,"members",tibble(id=1:4, name=c("A","B","C","D"), age=c(20L,34L,18L,40L)))
+dbWriteTable(con,"books",tibble(id=1:4, title=c("Atlas","River","Atlas","Forest"), genre=c("Sci","Art","Sci","Art")))
+dbWriteTable(con,"loans",tibble(member_id=c(1L,1L,2L,3L,3L),book_id=c(1L,2L,1L,2L,3L),days=c(7,10,3,14,5)))
+members <- tbl(con,"members")
+books <- tbl(con,"books")
+loans <- tbl(con,"loans")
+```
+
+Conceptual schema: members.id and books.id are primary keys; loans.member_id / book_id are foreign keys. This small in-memory fixture models relationships; it does not enforce those constraints.
+
+## Worked example: read then translate
+
+```sql
+SELECT book_id, COUNT(*) AS n_loans
+FROM loans
+WHERE days >= 5
+GROUP BY book_id
+ORDER BY n_loans DESC;
+```
+
+Interpret: only loans lasting at least five days; for each book ID count matching records; sort descending. SQL execution order FROM → WHERE → GROUP BY → SELECT → ORDER BY.
+
+```{r}
+q <- loans |> filter(days >= 5) |> group_by(book_id) |>
+  summarise(n_loans=n(), .groups="drop") |> arrange(desc(n_loans))
+show_query(q)
+collect(q)
+```
+
+## Practice A
+
+1. Read this query: explain the difference between WHERE and HAVING, and predict its result.
+```sql
+SELECT member_id, AVG(days) AS mean_days
+FROM loans
+WHERE days >= 3
+GROUP BY member_id
+HAVING COUNT(*) >= 2
+ORDER BY mean_days DESC;
+```
+2. In dbplyr, find books borrowed by members younger than 30. Return title and days, sorted by days descending. Do not collect until the end.
+3. Count loans for **every** book, including books never borrowed. Explain why n() after left_join gives the wrong result and why grouping by title alone is unsafe.
+
+## Exam B (10 marks)
+
+A librarian wants average loan duration for each genre among members under 30. Return genre, n_loans and mean_days; include only genres with at least two qualifying loans, largest mean first. Use dbplyr and show_query. Explain what SQL is generated, and two benefits of using a database over CSV. (2 joins, 1 row filter, 2 group summaries, 1 group filter/sort, 1 lazy execution, 1 explanation, 2 benefits.)
+
+Additional lab prompts: explain PK/FK/cardinality, duplicate theme names in LEGO, why parent_id == NA fails, why filtering in SQLite before collect saves memory, what to do if quantile cannot translate. Disconnect after all queries.
+
+# Chapter 8 — Shiny
+
+## Worked example: app with user input
+
+Save the script in its own app.R and run it. Do not run all app examples simultaneously in one console.
+
+```{r}
+library(shiny)
+ui <- fluidPage(
+  titlePanel("Study calculator"),
+  numericInput("hours", "Hours studied", value=0, min=0),
+  textOutput("msg")
+)
+server <- function(input,output) {
+  output$msg <- renderText({
+    paste("Minutes:",input$hours * 60)
+  })
+}
+shinyApp(ui,server)
+```
+
+Inputs use input$ID. Outputs need placeholder and render with identical ID. Each change triggers the dependent endpoint. Define computation inside render or reactive, not at top level.
+
+## Practice A
+
+1. Add textInput for name and render a greeting only after a nonempty name is provided.
+2. Add selectInput for subject with a blank default. Show the chosen subject only after selection.
+3. Sketch the dependency graph. Which outputs update if the name changes? Why is the same ID necessary?
+4. Debug: UI has plotOutput("graph"), server assigns output$plot <- renderPlot(...). What is wrong?
+
+## Exam B (10 marks)
+
+Build a data visualiser for the built-in iris dataset. Dropdown for species (blank default). After selection, show number of rows and scatter plot of Sepal.Length vs Petal.Length for that species. Both outputs use one shared reactive expression. Fix both axes using the full dataset. (2 input/placeholders, 2 filter/req, 2 text, 2 plot, 1 fixed axes, 1 dependency explanation.)
+
+# Chapter 9 — purrr
+
+## Worked examples
+
+```{r}
+library(tidyverse)
+x <- list(c(1,3),c(10,20,30))
+map(x, mean)     # list(2,20)
+map_dbl(x, mean) # c(2,20)
+# Each element is passed to a function:
+map(x, function(v) tibble(n=length(v), total=sum(v)))
+# formula shorthand: .x is current element
+map2(c(2,3), c(10,20), ~ .x*.y)
+reduce(c(2,3,4), function(cur,new) cur*new, .init=1)
+```
+
+Map is repeated individual work. Reduce is accumulation; after first multiplication accumulator is 2, next 6, then 24. A map function sees the element (not automatically each element inside that element).
+
+## Practice A
+
+1. Create a double vector containing maximum of each vector in x.
+2. Given sizes c(2,3) and prices c(5,8), produce total prices per matching pair using map2_dbl.
+3. Use pmap to compute a+b*c for a=c(1,2), b=c(3,4), c=c(5,6).
+4. Given named list of tibbles, combine into one and keep each name in a source column.
+5. Explain when walk is preferred over map. Write each tibble to a separate file using walk2.
+6. Write a function that rejects empty or all-NA numeric input with a clear error, test it.
+7. Explain why reading 30 files twice to compute min and max is wasteful.
+
+## Exam B (12 marks)
+
+The following creates three CSV files with unequal numbers of readings in a temporary directory. Use the generated directory only; no course data needed.
+
+```{r}
+folder <- tempfile("fds_")
+dir.create(folder)
+write_csv(tibble(value=c(5,7,9)),file.path(folder,"day1.csv"))
+write_csv(tibble(value=c(12,NA,20,14,10)),file.path(folder,"day2.csv"))
+write_csv(tibble(value=c(3,6)),file.path(folder,"day3.csv"))
+files <- list.files(folder,pattern="\\.csv$",full.names=TRUE)
+```
+
+(a) Use map to read each file once and produce one summary row per file with basename, nonmissing count, sum and maximum. Retain a list of results. (6)
+
+(b) Use reduce on summaries to compute total count, total sum and global maximum. Use these to compute the overall mean. (6)
+
+# Chapter 10 — Big data
+
+## Worked example
+
+Chunk A: 2 readings, sum=30; chunk B: 8 readings, sum=80. Overall mean = (30+80)/(2+8) = 11, not (15+10)/2 = 12.5. It is weighted by the number of valid readings.
+
+## Practice A
+
+Which results can be merged exactly from per-chunk summaries: count, min, median, sum, mean? What extra information is required for mean? Why might very small chunks be slower?
+
+## Exam B (3 marks)
+
+You have one terabyte of monitoring data, consisting of 100 MB files on a machine with 8 GB RAM. Explain whether one-file-at-a-time summary is suitable, and what to change if an individual file is 40 GB. Mention one appropriate R tool.
+
+# Chapter 11 — Ethics
+
+## Practice A
+
+A hospital records patient name, age, postcode and app response. Identify one privacy risk and one potential selection bias. Give mitigations.
+
+## Exam B (3 marks)
+
+An online library survey shows adults over 65 borrow fewer books. Only users who respond via smartphone are represented. Explain why this does not establish that older people borrow less. Identify an ethical concern relating to age.
+
+# Answers — open only after attempting
+
+## Chapter 6
+
+```{r}
+ggplot(weather,aes(station)) + geom_bar()
+weather |> count(station) |> ggplot(aes(station,n)) + geom_col()
+ggplot(weather,aes(station,rain)) + geom_boxplot() + labs(x="Station",y="Rainfall")
+weather |> group_by(station) |> summarise(avg=mean(rain,na.rm=TRUE),.groups="drop") |>
+  ggplot(aes(station,avg)) + geom_col() + labs(x="Station",y="Mean rainfall")
+```
+Zero has no finite logarithm. Means are A=70.25, B=108.75. Truncated bar axis exaggerates differences; records must cover comparable periods.
+
+## Chapter 7
+
+A1: WHERE removes individual loan records; HAVING removes groups with fewer than two rows. Members 1 and 3, means 8.5 and 9.5 respectively, ordered 3 then 1. A2:
+
+```{r}
+loans |> inner_join(members |> filter(age < 30), by=c("member_id"="id")) |>
+  inner_join(books,by=c("book_id"="id")) |> select(title,days) |>
+  arrange(desc(days)) |> collect()
+```
+
+A3:
+```{r}
+books |> left_join(loans,by=c("id"="book_id")) |> group_by(id,title) |>
+  summarise(n_loans=sum(if_else(is.na(member_id),0L,1L)),.groups="drop") |>
+  collect()
+```
+IDs 1–4 counts 2,2,1,0; unmatched Forest row has missing loan ID but counts as one row in n(). Duplicate titles could merge distinct books.
+
+B:
+```{r}
+q <- loans |> inner_join(members |> filter(age < 30), by=c("member_id"="id")) |>
+  inner_join(books, by=c("book_id"="id")) |> group_by(genre) |>
+  summarise(n_loans=n(),mean_days=mean(days,na.rm=TRUE),.groups="drop") |>
+  filter(n_loans >= 2) |> arrange(desc(mean_days))
+show_query(q)
+collect(q)
+dbDisconnect(con)
+```
+Art: 2 loans, mean 12; Sci: 2 loans, mean 6. SQL joins by foreign keys, filters age before aggregating, groups genre and filters group counts. DB provides constraints and executes aggregation close to stored data. is.na(parent_id) translates to IS NULL; equality with NA is not a valid null test. Collect only selected data for unsupported local computations.
+
+## Chapter 8
+
+A: add textInput("name","Name") / textOutput("greeting"), server output$greeting <- renderText({ req(input$name); paste("Hello",input$name) }). Subject uses separate IDs and req(input$subject). Name changes greeting only; graph ID mismatch means no plot at the intended location.
+
+B:
+```{r}
+library(shiny)
+library(tidyverse)
+ui <- fluidPage(
+  titlePanel("Iris explorer"),
+  selectInput("species","Species",choices=c("Choose..."="",levels(iris$Species))),
+  textOutput("count"),plotOutput("scatter")
+)
+server <- function(input,output) {
+  filtered <- reactive({
+    req(input$species)
+    iris |> filter(Species == input$species)
+  })
+  output$count <- renderText(paste("Rows:",nrow(filtered())))
+  output$scatter <- renderPlot({
+    ggplot(filtered(),aes(Sepal.Length,Petal.Length)) + geom_point() +
+      coord_cartesian(xlim=range(iris$Sepal.Length),ylim=range(iris$Petal.Length))
+  })
+}
+shinyApp(ui,server)
+```
+Source species → conductor filtered() → text and plot endpoints. req suppresses both until nonempty.
+
+## Chapter 9
+
+```{r}
+map_dbl(x,max) # 3,30
+map2_dbl(c(2,3),c(5,8),~ .x*.y) # 10,24
+pmap_dbl(list(a=c(1,2),b=c(3,4),c=c(5,6)),function(a,b,c) a+b*c) # 16,26
+tables <- list(A=tibble(v=1:2),B=tibble(v=3:4))
+list_rbind(tables,names_to="source")
+out <- tempfile(); dir.create(out)
+walk2(tables,file.path(out,paste0(names(tables),".csv")),write_csv)
+checked_mean <- function(v) {
+  if (!is.numeric(v) || !any(!is.na(v))) stop("No valid numeric observations")
+  mean(v,na.rm=TRUE)
+}
+stopifnot(checked_mean(c(2,4,NA))==3)
+stopifnot(inherits(try(checked_mean(numeric()),silent=TRUE),"try-error"))
+```
+walk is for saving or other side effects, not collecting returned values.
+
+B:
+```{r}
+results <- map(files,function(f) {
+  d <- read_csv(f,show_col_types=FALSE)
+  summarise(d,file=basename(f),n=sum(!is.na(value)),
+            total=sum(value,na.rm=TRUE),maximum=max(value,na.rm=TRUE))
+})
+list_rbind(results)
+all <- reduce(results,function(cur,new) {
+  tibble(n=cur$n+new$n,total=cur$total+new$total,
+         maximum=max(cur$maximum,new$maximum))
+},.init=tibble(n=0L,total=0,maximum=-Inf))
+all |> mutate(mean=total/n)
+```
+Expected count 9, total 86, max 20, mean 86/9. Read once per file; reduce uses only summaries. For intentionally empty/all-missing files handle them explicitly (e.g. reject or report; data here have valid readings).
+
+## Chapter 10
+
+Count/min/sum merge directly; mean via sum and count; exact median cannot be recovered solely from medians. Tiny chunks impose callback/IO overhead. 100 MB files may fit in 8 GB even after parsing; only store small summaries; measure actual memory, including overhead. A 40 GB file cannot normally fit: use read_csv_chunked or DuckDB with aggregations pushed down.
+
+## Chapter 11
+
+Names and postcodes can identify patients; remove unnecessary identifiers, restrict access, publish aggregate data. Smartphone participation may select more digitally confident people. Age is relevant to fairness and protected characteristics; sampling is not representative. Offer alternative survey modes, assess age-group response rates, and avoid causal/general population claims.
+
+# Independent exit test
+
+Without reading solutions, explain and implement: one dbplyr multi-table aggregate, one Shiny app with two dependent outputs, one map/reduce over several files, one big-data explanation. Then attempt the separate timed mocks.
