@@ -199,6 +199,52 @@ A hospital records patient name, age, postcode and app response. Identify one pr
 
 An online library survey shows adults over 65 borrow fewer books. Only users who respond via smartphone are represented. Explain why this does not establish that older people borrow less. Identify an ethical concern relating to age.
 
+# Mock readiness bridge — transfer exercises
+
+Do these without reading the solutions at the end. They deliberately use a different context from the mock exams. You may consult function documentation, as in an exam.
+
+## Bridge 1 (SQL + dbplyr, 8 marks)
+
+Create a small teaching database in memory.
+
+```{r}
+library(DBI)
+library(dbplyr)
+library(tidyverse)
+con2 <- dbConnect(RSQLite::SQLite(), ":memory:")
+dbWriteTable(con2, "departments", tibble(dept_id=1:3, dept_name=c("Design","IT","Legal")))
+dbWriteTable(con2, "projects", tibble(project_id=1:4,dept_id=c(1L,1L,2L,2L),status=c("complete","pending","pending","pending"),budget=c(4,8,3,6)))
+departments <- tbl(con2, "departments")
+projects <- tbl(con2, "projects")
+```
+
+(a) Read: `SELECT d.dept_name, COUNT(p.project_id) AS n FROM departments d LEFT JOIN projects p ON d.dept_id=p.dept_id GROUP BY d.dept_id,d.dept_name ORDER BY n DESC;` Explain aliases, output shape, and why the project ID is counted. (4)
+
+(b) Return every department with its count of completed projects sorted by count and then department ID (ascending), keeping zero counts. Show SQL, collect last. (4)
+
+## Bridge 2 (Shiny + plot, 10 marks)
+
+Build an app using this dataset.
+
+```{r}
+d <- tibble(section=c("A","A","A","B","B"), size=c("S","L","L","M","L"), quantity=c(1,3,5,2,4))
+```
+
+Blank dropdown initially for section, numerical minimum quantity starting at 0, text showing number of matching rows, a bar chart of size counts whose x axis retains S, M, L even if any are absent. Use shared reactive data. Show an informative plot message when filters match no rows. (2 input, 2 filtering/guard, 2 text, 3 plot/levels, 1 empty handling.)
+
+## Bridge 3 (purrr, 8 marks)
+
+```{r}
+folder2 <- tempfile()
+dir.create(folder2)
+write_csv(tibble(duration=c(3,7,NA)),file.path(folder2,"a.csv"))
+write_csv(tibble(duration=c(4,10,12)),file.path(folder2,"b.csv"))
+files2 <- list.files(folder2,pattern="\\.csv$",full.names=TRUE)
+```
+
+Read each file once using map. Return one tibble per file containing filename, count of valid durations, sum, minimum and maximum. Using reduce, calculate the total count, sum, global min/max and range. Calculate overall mean. Why is averaging local means inappropriate? (4 map, 3 reduce, 1 explanation.)
+
+
 # Answers — open only after attempting
 
 ## Chapter 6
@@ -316,3 +362,76 @@ Names and postcodes can identify patients; remove unnecessary identifiers, restr
 # Independent exit test
 
 Without reading solutions, explain and implement: one dbplyr multi-table aggregate, one Shiny app with two dependent outputs, one map/reduce over several files, one big-data explanation. Then attempt the separate timed mocks.
+
+# Bridge solutions — check only after attempting
+
+## Bridge 1
+
+Alias d means departments, p means projects. LEFT JOIN retains each department; COUNT(project_id) ignores NULL from an unmatched row, so Legal has zero. Three rows, two columns. For complete projects:
+
+```{r}
+q <- departments |>
+  left_join(projects |> filter(status=="complete"),by="dept_id") |>
+  group_by(dept_id,dept_name) |>
+  summarise(n_complete=sum(if_else(is.na(project_id),0L,1L)),.groups="drop") |>
+  arrange(n_complete,dept_id)
+show_query(q)
+collect(q)
+dbDisconnect(con2)
+```
+
+IT 0, Legal 0, Design 1.
+
+## Bridge 2
+
+```{r}
+library(shiny)
+library(tidyverse)
+d <- tibble(section=c("A","A","A","B","B"),size=c("S","L","L","M","L"),quantity=c(1,3,5,2,4))
+ui <- fluidPage(
+  selectInput("section","Section",c("Choose..."="","A","B")),
+  numericInput("minimum","Minimum quantity",0,min=0),
+  textOutput("n"),plotOutput("sizes")
+)
+server <- function(input,output) {
+  selected <- reactive({
+    req(input$section)
+    d |> filter(section==input$section,quantity>=input$minimum)
+  })
+  output$n <- renderText(paste("Rows:",nrow(selected())))
+  output$sizes <- renderPlot({
+    x <- selected()
+    validate(need(nrow(x)>0,"No matching records"))
+    ggplot(x,aes(factor(size,levels=c("S","M","L"))))+
+      geom_bar()+scale_x_discrete(drop=FALSE)+labs(x="Size",y="Count")
+  })
+}
+shinyApp(ui,server)
+```
+
+Select A and threshold 2: 2 rows, both size L. Set threshold 10: text shows 0 and plot displays a message.
+
+## Bridge 3
+
+```{r}
+parts <- map(files2,function(f) {
+  d <- read_csv(f,show_col_types=FALSE)
+  summarise(d,file=basename(f),n=sum(!is.na(duration)),
+            total=sum(duration,na.rm=TRUE),
+            lo=min(duration,na.rm=TRUE),hi=max(duration,na.rm=TRUE))
+})
+list_rbind(parts)
+overall <- reduce(parts,function(cur,new) {
+  tibble(n=cur$n+new$n,total=cur$total+new$total,
+         lo=min(cur$lo,new$lo),hi=max(cur$hi,new$hi))
+},.init=tibble(n=0L,total=0,lo=Inf,hi=-Inf))
+overall |> mutate(mean=total/n,span=hi-lo)
+```
+
+Expected n=5, total=36, lo=3, hi=12, mean=7.2, span=9. File means 5 and 26/3 do not have equal sample sizes, so averaging means incorrectly weights the files equally.
+
+# Readiness gate (before Mock 01)
+
+- Independently score at least 21/26 in the three bridge questions (about 81%), using notes/help but not worked answers.
+- Explain all code you wrote. Correct a failed task and retry on a changed dataset the next day.
+- Then attempt Mock 01 for 90 minutes before looking at its solution. 35/50 is 70%, 40/50 is 80%. Use the marked result, not confidence alone, to identify what to revise.
