@@ -302,6 +302,73 @@ partial |> group_by(group) |>
 
 Use relative paths, explicit library calls, no setwd/install.packages inside exam documents, informative commits where required, meaningful names and readable piping; short interpretation; dynamic inline R values rather than manually typed computations. Render from top to bottom and run app.R separately.
 
+# Mock readiness — missing links and exam traps
+
+This bridge covers small variations that are not identical to the worked examples. Read it before attempting the mock papers.
+
+## SQL: table aliases, sorting and keeping unmatched rows
+
+`FROM orders o JOIN customers c ON o.customer_id = c.id` means `o` and `c` are aliases, or short names, for the tables. `c.region` refers to the region column of customers. `AS n_orders` names an output column, not a table. `ORDER BY n_orders DESC, mean_cost DESC` sorts first by count, then by mean cost when counts tie. In R: `arrange(desc(n_orders), desc(mean_cost))`.
+
+If the question says “every category, including zero qualifying records”, filter the **right** table before the left join. Otherwise a subsequent filter can remove the unmatched rows you intended to preserve.
+
+```{r}
+# Example: departments with zero completed projects must remain.
+q <- departments |>
+  left_join(projects |> filter(status == "complete"), by = "dept_id") |>
+  group_by(dept_id, dept_name) |>
+  summarise(n_complete = sum(if_else(is.na(project_id), 0L, 1L)),
+            .groups = "drop") |>
+  arrange(n_complete, dept_id)
+show_query(q)
+collect(q)
+```
+
+## Shiny: two controls, zero rows and absent categories
+
+`req(input$group)` prevents rendering before a dropdown selection. Numeric zero is a valid threshold, so do not use `req(input$minimum)` when zero should be allowed. Use a shared reactive expression to apply multiple filters, and validate outputs that need nonempty data.
+
+```{r}
+# Inside server; d is a full data frame loaded once outside server.
+selected <- reactive({
+  req(input$group)
+  d |> filter(group == input$group, quantity >= input$minimum)
+})
+output$count <- renderText(paste("Rows:", nrow(selected())))
+output$points <- renderPlot({
+  x <- selected()
+  validate(need(nrow(x) > 0, "No matching records"))
+  ggplot(x, aes(quantity, price)) + geom_point() +
+    coord_cartesian(xlim = range(d$quantity), ylim = range(d$price))
+})
+```
+
+`validate(need(condition, message))` displays a useful message if a condition fails. The count can still show zero; the plot need not crash. For categorical bars where a level is absent, explicitly set the possible levels and keep unused levels:
+
+```{r}
+d <- tibble(size = c("S", "L", "L"))
+ggplot(d, aes(factor(size, levels = c("S", "M", "L")))) +
+  geom_bar() + scale_x_discrete(drop = FALSE)
+```
+
+This shows S, M and L on the x-axis; M has zero observations. Factor levels determine categories and order. Do not use a histogram for nominal categories.
+
+## purrr: sum, count, minimum and maximum in one accumulator
+
+```{r}
+parts <- list(tibble(n=2, total=6, lo=2, hi=4),
+              tibble(n=3, total=24, lo=6, hi=10))
+overall <- reduce(parts, function(cur, new) {
+  tibble(n = cur$n + new$n,
+         total = cur$total + new$total,
+         lo = min(cur$lo, new$lo),
+         hi = max(cur$hi, new$hi))
+}, .init = tibble(n=0, total=0, lo=Inf, hi=-Inf))
+overall |> mutate(mean = total/n, span = hi-lo)
+```
+
+Result: n=5, total=30, lo=2, hi=10, mean=6, span=8. In the file-reading function use `sum(!is.na(value))` (valid observations), not `n()` (all rows including missing ones). Use `min(value, na.rm=TRUE)`, etc., if each file has valid observations. To preserve provenance put `file=basename(f)` in its summary.
+
 # Mastery checklist
 
 - [ ] Explain SQL query, keys and WHERE vs HAVING; independently construct dbplyr pipeline with collect last.
